@@ -6,33 +6,39 @@ New to the kit? Read `START-HERE.md`: install, run, change and update, in plain 
 
 ## Setup (once)
 
-1. Unzip anywhere, e.g. `~/audits/wellows-site-audit/`.
-2. Install Python 3.10+ and Claude Code (terminal, desktop Code tab, or IDE).
+1. Install Python 3.10+, Git and Claude Code (terminal, desktop Code tab, or IDE).
+2. Download the kit:
+   ```
+   cd ~
+   git clone https://github.com/muhammadhassan-commits/Client-audit-report.git wellows-site-audit
+   ```
 3. Run the setup: double-click `setup-windows.bat` (Windows) or `setup-mac.command` (Mac), or run `python scripts/setup_kit.py`. It installs the packages and Chromium, writes `.env`, asks for a PageSpeed Insights key (optional, for speed data) and checks HTTPS from this computer.
 4. Open Claude Code **in this folder**, so it reads `CLAUDE.md` and the `/audit` command:
    ```
-   cd ~/audits/wellows-site-audit
+   cd ~/wellows-site-audit
    claude
    ```
+
+Updates: `git pull` in the kit folder, then run the setup again.
 
 ## Run an audit
 
 In Claude Code:
 ```
-/audit socialchamp.com Social Champ
+/audit example.com Example Ltd
 ```
 
 In any Claude setup without slash commands, paste:
 ```
-Run the Wellows site audit for socialchamp.com (client name: Social Champ). Follow CLAUDE.md in this folder exactly, end to end, until the report is built.
+Run the Wellows site audit for example.com (client name: Example Ltd). Follow CLAUDE.md in this folder exactly, end to end, until the report is built.
 ```
 
 Claude installs the dependencies, collects the evidence, writes the findings and builds the report. Output:
 ```
-out/socialchamp.com/report/socialchamp.com-technical-audit.html   <- send this to the client
-out/socialchamp.com/report/summary.md
-out/socialchamp.com/findings.json                                  <- every verdict
-out/socialchamp.com/data/                                          <- raw evidence
+out/example.com/report/example.com-technical-audit.html   <- send this to the client
+out/example.com/report/summary.md
+out/example.com/findings.json                             <- every verdict
+out/example.com/data/                                     <- raw evidence
 ```
 
 ## Run the scripts yourself (optional)

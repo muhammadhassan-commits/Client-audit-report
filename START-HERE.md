@@ -8,7 +8,7 @@ reviewers check its verdicts, and builds two files for the client.
 - **The report:** one HTML file, opened in any browser.
 - **The deck:** a PowerPoint for the client meeting.
 
-`KIT-VERSION.txt` says which version of the kit this is.
+If you received the kit as a zip, `KIT-VERSION.txt` says which version it is.
 
 ## 1. Install it (once)
 
@@ -21,18 +21,26 @@ You need three programs.
      Install Now.
    - Mac: use the python.org installer, not Homebrew. Afterwards open
      Applications > Python 3.x and double-click **Install Certificates.command**.
-3. **Windows only: Git for Windows**, https://git-scm.com/download/win. Claude
-   uses its command shell to run the kit. The default installer options are fine.
+3. **Git**, which downloads the kit and its updates.
+   - Windows: https://git-scm.com/download/win. The default installer options
+     are fine.
+   - Mac: open Terminal and type `git --version`. If the Mac offers to install
+     the command line developer tools, click Install.
 
-Then put the kit somewhere permanent:
+Then download the kit:
 
-4. Unzip this folder to a place you will keep, for example
-   `Documents\wellows-site-audit`. Avoid a OneDrive or iCloud folder: every
-   audit saves many evidence files, and syncing them slows everything down.
+4. Open PowerShell on Windows, or Terminal on a Mac, and type these two lines:
+   ```
+   cd ~
+   git clone https://github.com/muhammadhassan-commits/Client-audit-report.git wellows-site-audit
+   ```
+   This makes the folder `wellows-site-audit` in your home folder. Leave it
+   there. Avoid a OneDrive or iCloud folder: every audit saves many evidence
+   files, and syncing them slows everything down.
 5. Run the setup:
    - **Windows:** double-click `setup-windows.bat`.
-   - **Mac:** right-click `setup-mac.command` and choose **Open** (the first time
-     only; macOS asks because the file came from a zip).
+   - **Mac:** double-click `setup-mac.command`. If the Mac refuses, right-click
+     it and choose **Open**.
 
 Setup installs the Python packages and a copy of the Chromium browser (a large
 download), creates your settings file `.env`, and checks that this computer can
@@ -42,7 +50,7 @@ open HTTPS pages. It ends with a summary. Every line should say **ready**,
 ### The PageSpeed key (recommended)
 
 The speed checks use Google's PageSpeed Insights. Without a key, Google limits
-how often the kit may ask, and those checks can end up Not tested. The key is
+how often the kit can ask, and those checks can end up Not tested. The key is
 free:
 
 1. Go to https://console.cloud.google.com and sign in with your Wellows Google
@@ -132,17 +140,27 @@ Before a big change, copy the whole kit folder as a backup.
 
 ## 4. Getting a newer version
 
-When you receive a newer zip of the kit:
+In PowerShell or Terminal, type:
 
-1. Unzip it to a new folder, beside your current one.
-2. Move your `out` folder and your `.env` file from the old folder into the new one.
-3. Run the setup again in the new folder.
-4. If you changed kit files yourself, open Claude in the new folder and ask:
-   "Compare this kit with the one in `<old folder>` and list the files I changed
-   there." Then ask it to carry over the changes you want to keep.
+```
+cd ~/wellows-site-audit
+git pull
+```
 
-When you send your own changes back, send the changed files, or build a package
-of your whole kit (it leaves out `.env` and `out/` for you):
+Then run the setup again. Your audits (`out/`) and your settings (`.env`) stay
+as they are: Git never touches them.
+
+If Git says your local changes would be overwritten, you changed kit files
+yourself. Ask Claude in the kit folder: "Update the kit from GitHub and keep my
+changes."
+
+**The kit's GitHub repo is public.** Git leaves `out/` and `.env` out of every
+upload, but anything written into the kit's own files is visible to anyone.
+Never put client names, client data or keys in them.
+
+To send your own changes back, ask to be added to the GitHub repo, then ask
+Claude to commit and push them. Without access, build a package of your whole
+kit and send the zip (it leaves out `.env` and `out/` for you):
 
 ```
 python scripts/make_package.py
@@ -150,10 +168,19 @@ python scripts/make_package.py
 
 The zip lands in `dist/`.
 
+### If you started from a zip
+
+If your unzipped kit is already called `wellows-site-audit` in your home folder,
+rename it first, for example to `wellows-site-audit-old`. Then download the kit
+with `git clone` (section 1, step 4). Move your `out` folder and your `.env` file
+from the old folder into the new one, and run the setup again. From then on,
+`git pull` gets every update.
+
 ## 5. If something goes wrong
 
 | What you see | What to do |
 |---|---|
+| "'git' is not recognized" | Install Git (section 1). Close PowerShell, open it again, and type the commands again. |
 | "Python 3.10 or newer was not found" | Install Python (section 1). On Windows, tick Add python.exe to PATH. Close and reopen the setup. |
 | "This Python refuses to install packages" (Mac) | Install Python from python.org rather than Homebrew, then run setup again. |
 | Setup: HTTPS FAILED, "certificate" | Antivirus or a company proxy inspects HTTPS and setup could not read its certificate. Ask IT for the inspection root certificate as a .pem file, then add `REQUESTS_CA_BUNDLE=<path to the file>` to `.env`. |

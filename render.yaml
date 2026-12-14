@@ -17,7 +17,7 @@ services:
         sync: false
       - key: AUDIT_API_TOKEN          # optional, for scripts and CI only
         sync: false
-      - key: AUDIT_ALLOWED_DOMAINS    # e.g. wellows.com,socialchamp.com
+      - key: AUDIT_ALLOWED_DOMAINS    # e.g. wellows.com,example.com
         sync: false
       - key: PSI_API_KEY              # PageSpeed Insights key
         sync: false
