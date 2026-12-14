@@ -61,6 +61,9 @@ def main():
         failures.append("05_performance.py")
     if not a.skip_render and step(["06_render.py", a.domain], env):
         failures.append("06_render.py")
+    # Last, because it cross-checks the hosts PageSpeed requested in step 5.
+    if step(["09_script_integrity.py", a.domain], env):
+        failures.append("09_script_integrity.py")
     print("\nDone. Evidence in out/<domain>/data/.", "Failed steps: " + ", ".join(failures) if failures else "All steps succeeded.")
 
 

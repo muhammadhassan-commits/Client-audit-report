@@ -1,3 +1,6 @@
 # Keep LF in the repository. The Docker build runs these on Linux.
 * text=auto eol=lf
+# Windows runs .bat files with CRLF line endings.
+*.bat text eol=crlf
 *.png binary
+*.woff2 binary

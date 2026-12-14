@@ -123,7 +123,7 @@ section order here is the section order of the report.
 | G2 | Modern formats | WebP or AVIF for 80% or more of content images | Low | images_legacy_format, performance.lab.modern-image-formats |
 | G3 | Dimensions declared | width and height on 90% or more of images | Low | images_without_dimensions |
 | G4 | LCP image not lazy-loaded; below-fold images lazy | Per Lighthouse | Medium | performance.lab |
-| G5 | Video SEO (if video) | VideoObject schema, transcript, thumbnail | Low | crawl.jsonl jsonld_types |
+| G5 | Video SEO (if video) | On a watch page (a page whose main purpose is one video), the player loads without a click and VideoObject markup describes it. Other pages need no VideoObject, because Google indexes video only on watch pages. Every video has a text transcript or summary (also P6), and its thumbnail's alt text describes it | Low | crawl.jsonl jsonld_types, iframes; Manual: page purpose, how the player loads, thumbnail alt, transcript |
 
 ## H. Links
 
@@ -147,7 +147,7 @@ section order here is the section order of the report.
 | I3 | Organization and WebSite on the homepage | Organization has name, url, logo, sameAs and contactPoint | Medium | crawl.jsonl (home) |
 | I4 | Product or SoftwareApplication offers on pricing | Offers match visible prices | Medium | crawl.jsonl (pricing) plus a visible-price comparison |
 | I5 | Article schema with author Person and dates | On blog posts | Medium | crawl.jsonl (blog) |
-| I6 | BreadcrumbList on hierarchical pages | Present | Low | jsonld_types_seen |
+| I6 | BreadcrumbList on hierarchical pages | Pages below the top level show a visible breadcrumb trail, and BreadcrumbList markup matches it. No page carries BreadcrumbList without a visible trail, because Google's guidelines say not to mark up content visitors cannot see. Breadcrumbs show in desktop results only (Google dropped them from mobile results on 23 Jan 2025). Not applicable on a flat site | Low | template_checks.json pages.breadcrumb, jsonld_types_seen; Manual: compare the visible trail with the markup on each template |
 | I7 | Entity graph via @id | Nodes reference each other with stable @id | Low | crawl.jsonl jsonld_ids |
 | I8 | sameAs coverage | LinkedIn, X, YouTube, Crunchbase, G2 or Capterra, Wikidata (where they exist) | Medium | sameas_seen plus a web search |
 | I9 | Schema matches visible content | No marked-up facts absent from the page | High | Manual spot-check of 3 pages |
@@ -190,6 +190,7 @@ section order here is the section order of the report.
 | L6 | No exposed sensitive paths | 0 exposures among /.git, /.env, WordPress users API, phpinfo, server-status, .DS_Store | Critical | server.exposed_true |
 | L7 | Safe Browsing | Clean | Critical | Manual: transparencyreport.google.com safe browsing lookup |
 | L8 | No rate-limit blocks at polite speed | 10 requests at 2 per second all return 200 | Medium | server.burst_10_at_2rps |
+| L9 | No injected or cloaked code | No script that hides its code and runs fetched code or checks for bots; no runtime host that no served code names; a browser, Googlebot and a visitor from Google search get the same page | Critical | script_integrity.flagged_scripts, script_integrity.runtime_hosts, script_integrity.cloaking. Manual: decode each flagged script by parsing it, never by running it |
 
 ## M. Code health and rendering
 

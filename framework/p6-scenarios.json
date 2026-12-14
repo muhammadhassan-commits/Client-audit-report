@@ -1,0 +1,67 @@
+{
+  "_about": "Every scenario the P6 rules (framework/p6-rules.md) can turn on, split across five check agents. Each check agent tests every one of its scenarios on every suggestion and records pass, fail, n/a or cannot_verify. 'sections' says where a scenario applies; elsewhere it must be n/a. 'fail_means' is the verdict the rules give when the scenario fails.",
+  "results": ["pass", "fail", "n/a", "cannot_verify"],
+  "checks": {
+    "coverage": {
+      "title": "Coverage and presence",
+      "agent": "p6-check-coverage",
+      "scenarios": {
+        "topic_already_covered": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "An existing heading or paragraph on the target page already covers the topic in full. Fail = covered; quote it."},
+        "presentation_only_gap": {"sections": ["missing_sections"], "fail_means": "Wrong", "test": "The topic is on the page and only its presentation (heading, list, table) is lacking, so Structural Enhancements owns it."},
+        "partial_topic_missing": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "Part of the topic is on the page and part is missing. Fail = only partly missing; the suggestion is Partly right at best."},
+        "entity_already_present": {"sections": ["missing_sections"], "fail_means": "Wrong", "test": "The entity is already mentioned, including variants, abbreviations and product names."},
+        "existing_structure_present": {"sections": ["structural_enhancements"], "fail_means": "Wrong", "test": "The page already has the proposed element (comparison, table, list, framework). Quote it."},
+        "placement_heading_exists": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "Any heading the suggestion names as the placement exists on the target page, word for word."},
+        "suggestion_concedes_coverage": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The suggestion itself says the page already covers it (for example 'Your page already covers this in the text'). Fail = it concedes coverage and asks only for a new heading."}
+      }
+    },
+    "evidence": {
+      "title": "Cited evidence",
+      "agent": "p6-check-evidence",
+      "scenarios": {
+        "each_domain_supports": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "Every cited domain, checked separately, contains the topic or element. Fail = name each domain that does not."},
+        "domain_not_provided": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "Every cited page was provided (scraped). Fail = name the domain that was not provided and cannot be verified."},
+        "not_genuine_competitor": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "Every cited page targets the same concept as the query. Fail = name the page that targets a different concept."},
+        "claim_overstated": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "The evidence claim, as worded (counts, 'their own headings', 'dedicated sections'), matches what the pages show."},
+        "no_remaining_support": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "After excluding unsupporting and non-genuine sources, genuine competitors or established facts still support the suggestion. Fail = nothing supports it."}
+      }
+    },
+    "intent": {
+      "title": "Intent and concept precision",
+      "agent": "p6-check-intent",
+      "scenarios": {
+        "off_intent": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The topic sits inside the target query. Fail = outside it; no rescue as a low-priority FAQ or mention."},
+        "wrong_persona": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The content serves the same persona as the query (for example enterprise buyer vs small business vs agency)."},
+        "concept_bundling": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The suggestion does not fold a related but distinct concept into the query's concept."},
+        "existing_content_meets_need": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "Existing content does not already meet the searcher's need. Fail = it does, so the default is No action."},
+        "core_need_unmet": {"sections": ["structural_enhancements"], "fail_means": "Wrong", "test": "Without the change, the query's core need is left unmet by the current structure. Fail = the need is already met."}
+      }
+    },
+    "brand": {
+      "title": "Brand safety and brand facts",
+      "agent": "p6-check-brand",
+      "scenarios": {
+        "downsides_showcased": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "On a business or product page, the suggestion does not showcase the brand's disadvantages, downsides, or who should look elsewhere. n/a on a blog post."},
+        "self_review_framing": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "On a business or product page, no reviewer-style content: final verdicts, 'would choose it again', first-person hands-on experience. n/a on a blog post."},
+        "provider_or_parent_as_rival": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The brand's infrastructure providers or parent company are not framed as rivals or competing examples."},
+        "entity_framing": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "Every named entity is framed correctly for this brand: competitor, partner, parent company or infrastructure provider."},
+        "contradicts_positioning": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The suggestion does not contradict the page's stated positioning or existing claims. Quote the claim if it does."},
+        "unverified_brand_fact": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "Every brand fact the suggestion needs (features, pricing, billing, providers, included vs paid) is in the provided content or the brand's own pages. Fail = it relies on an unverified brand fact; say so and do not assert it."}
+      }
+    },
+    "structure": {
+      "title": "Classification, placement and consistency",
+      "agent": "p6-check-structure",
+      "scenarios": {
+        "section_classification": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The suggestion sits in the right section: a new topic or entity is Missing Sections, a presentation or format change is Structural Enhancements."},
+        "heading_vs_sentence": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "The change size fits: a topic that needs only a sentence is not given its own heading, and the reverse."},
+        "priority_justified": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "The priority matches the direct impact on intent satisfaction. 'high' needs direct impact."},
+        "format_fit": {"sections": ["structural_enhancements"], "fail_means": "Partly right", "test": "The proposed format (table, comparison, checklist, framework) is the right vehicle for this content."},
+        "related_content_note": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "The 'Related content exists on [URL]' note is handled correctly: add here, brief mention plus internal link, or skip. cannot_verify when that page was not provided ('note unverified.'). n/a when there is no note."},
+        "cannibalization": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "The change does not compete with the cannibalization URL for the same intent, or an internal link would not solve it better. n/a when there is no cannibalization URL."},
+        "cross_section_overlap": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Partly right", "test": "The suggestion does not overlap a suggestion in the other section. Fail = it does; name which section owns the topic and quote the other suggestion. A full duplicate of the owning section's suggestion is Wrong."},
+        "duplicate_rows": {"sections": ["missing_sections", "structural_enhancements"], "fail_means": "Wrong", "test": "No other suggestion in this question recommends the same content or a conflicting action. Quote the other suggestion if one does."}
+      }
+    }
+  }
+}

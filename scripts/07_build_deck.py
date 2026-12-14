@@ -12,6 +12,7 @@ fix, the rendering screenshots, the action plan and the client data requests.
 import collections
 import re
 import sys
+import unicodedata
 
 from PIL import Image
 from pptx import Presentation
@@ -21,6 +22,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Inches, Pt
 
 from common import OUT_ROOT, load_json, normalize_domain
+from deck_extra import criticality_slides, dashboard_slide, js_slides
 
 # The Wellows design system, the same tokens templates/report.html uses, so the
 # deck and the HTML report read as one document. One brand blue, one typeface,
@@ -43,6 +45,16 @@ INFO = BRAND
 
 SEV_COLOR = {"Critical": FAIL, "High": RGBColor(0xBE, 0x12, 0x3C),
              "Medium": WARN, "Low": MUTED}
+
+# Fill colours for charts, the same values templates/report.html uses, so the
+# deck's rings and bars match the report's. The darker tokens above stay for
+# text, where they carry the contrast.
+CHART = {"pass": RGBColor(0x10, 0xB9, 0x81), "crit": RGBColor(0x9F, 0x12, 0x39),
+         "high": RGBColor(0xE1, 0x1D, 0x48), "med": RGBColor(0xD9, 0x77, 0x06),
+         "low": RGBColor(0x94, 0xA3, 0xB8), "need": RGBColor(0xF5, 0x9E, 0x0B),
+         "nt": RGBColor(0xCB, 0xD5, 0xE1)}
+CHART_SEV = {"Critical": CHART["crit"], "High": CHART["high"],
+             "Medium": CHART["med"], "Low": CHART["low"]}
 VERDICT_COLOR = {"Pass": PASS, "Issue": FAIL, "Needs client data": INFO,
                  "Not tested": MUTED, "Not applicable": MUTED}
 
@@ -121,6 +133,76 @@ CPL_20 = 74           # characters per line, 20pt bold headline
 def fit(text, limit):
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+# Parkinsans advance widths for ASCII 32 to 126, in 1/100,000 inch per point,
+# read from templates/fonts/pk-latin.woff2 with a browser's measureText. Kerning
+# moves a 38-character section title by under 0.01 inch, so a sum of advances
+# sizes a box to the font. A character count does not: "Crawlability and
+# indexation" (27) and "Titles, descriptions and page settings" (38) differ by
+# only 0.64 inch at 9.5 pt.
+_PK_REGULAR = (
+    371, 425, 407, 1169, 883, 1056, 1028, 221, 633, 633, 675, 868, 271, 767, 318, 664,
+    872, 576, 797, 817, 875, 867, 882, 758, 876, 889, 324, 349, 868, 868, 868, 724,
+    1407, 936, 851, 1064, 982, 712, 700, 1075, 961, 510, 737, 842, 600, 1197, 976, 1092,
+    804, 1079, 897, 826, 753, 937, 939, 1357, 864, 811, 751, 592, 918, 590, 875, 1022,
+    357, 939, 940, 843, 939, 865, 456, 939, 890, 354, 364, 761, 390, 1431, 890, 889,
+    940, 939, 521, 717, 537, 890, 779, 1139, 665, 854, 633, 644, 406, 644, 722)
+_PK_BOLD = (
+    297, 531, 567, 1254, 906, 1204, 1106, 304, 662, 662, 740, 949, 375, 806, 397, 631,
+    906, 686, 793, 851, 939, 907, 887, 743, 900, 865, 400, 433, 949, 949, 949, 733,
+    1497, 1022, 912, 1044, 1008, 750, 758, 1060, 1014, 612, 800, 960, 660, 1274, 1042, 1092,
+    864, 1072, 960, 871, 821, 979, 1012, 1458, 990, 929, 826, 708, 1110, 707, 982, 1085,
+    401, 943, 943, 835, 943, 858, 499, 943, 936, 399, 435, 864, 474, 1469, 936, 885,
+    944, 943, 594, 747, 614, 936, 868, 1201, 812, 906, 687, 694, 407, 694, 881)
+# A python-pptx text box pads 0.1 inch on each side. The extra 0.06 inch covers
+# kerning and PowerPoint's own rounding, so a name measured to fill its box
+# exactly does not wrap when it opens.
+TEXT_INSET = Inches(0.26)
+
+
+def text_width(text, size, bold=False):
+    """Width in EMU of one line of Parkinsans at `size` points.
+
+    A letter outside ASCII is measured as its base letter (the s of ş), so a
+    Turkish title is sized like its plain spelling; anything else counts as M.
+    """
+    table = _PK_BOLD if bold else _PK_REGULAR
+    units = 0
+    for ch in " ".join(str(text or "").split()):
+        base = unicodedata.normalize("NFKD", ch)[:1] or ch
+        code = ord(base)
+        units += table[code - 32] if 32 <= code < 127 else table[ord("M") - 32]
+    return Emu(int(units / 1e5 * size * 914400))
+
+
+def size_to_fit(texts, width, size, floor, bold=False):
+    """The largest size, down to `floor` in half points, at which every text in
+    `texts` sits on one line in a text box `width` wide. One size for the whole
+    set, so a column of names keeps one type size."""
+    room = width - TEXT_INSET
+    widest = max(texts, key=lambda t: text_width(t, size, bold), default="")
+    while size > floor and text_width(widest, size, bold) > room:
+        size -= 0.5
+    return size
+
+
+def trim_sentences(text, limit):
+    """Cut to the last complete sentence that fits, rather than mid-word.
+
+    A deck that ends a line on "the starting point for a password guessing
+    atte..." reads as broken. The full wording is in the HTML report, so the
+    slide carries whole sentences and stops.
+    """
+    text = " ".join(str(text).split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+    if end >= limit * 0.45:
+        return cut[:end + 1]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > 0 else cut).rstrip(" ,;:") + "."
 
 
 # -------------------------------------------------------------------- slides
@@ -231,11 +313,16 @@ def issue_slide(prs, fd, check, rank, n):
     fields = [(label, check.get(key)) for label, key in
               (("Evidence", "evidence"), ("Impact", "impact"), ("Fix", "fix"))]
     fields = [(label, " ".join(str(v).split())) for label, v in fields if v]
-    label_h, gap, line_h = Inches(0.3), Inches(0.22), Inches(0.26)
+    label_h, gap, line_h = Inches(0.28), Inches(0.2), Inches(0.24)
     available = H - Inches(0.72) - top - len(fields) * (label_h + gap)
     lines_left = max(len(fields), int(available / line_h))
     lines_left -= 1 if any(label == "Fix" for label, _ in fields) else 0   # panel padding
 
+    # Cap each field so a priority slide stays a summary. The full wording is
+    # in the HTML report; the room needs the shape of the problem and the move.
+    caps = {"Evidence": 400, "Impact": 230, "Fix": 420}
+    fields = [(label, trim_sentences(value, caps.get(label, 320)))
+              for label, value in fields]
     wanted = [max(1, -(-len(v) // CPL_14)) for _, v in fields]
     share = list(wanted)
     while sum(share) > lines_left:
@@ -246,7 +333,7 @@ def issue_slide(prs, fd, check, rank, n):
         textbox(s, MARGIN, top, BODY_W, Inches(0.26), label.upper(), size=10,
                 bold=True, color=BRAND)
         top += label_h
-        body = fit(value, rows * CPL_14)
+        body = trim_sentences(value, rows * CPL_14)
         height = line_h * rows
         if label == "Fix":
             rect(s, MARGIN - Inches(0.14), top - Inches(0.08),
@@ -270,32 +357,38 @@ def section_table_slide(prs, fd, n):
             if name in sevs:
                 worst = name
                 break
-        rows.append((sec["id"], fit(sec["title"], 42), len(sec["checks"]),
-                     c.get("Pass", 0), c.get("Issue", 0), worst))
+        rows.append((f'{len(rows) + 1}.', sec["id"], " ".join(sec["title"].split()),
+                     len(sec["checks"]), c.get("Pass", 0), c.get("Issue", 0), worst))
 
     half = (len(rows) + 1) // 2
     col_w = (BODY_W - Inches(0.4)) / 2
+    # The area names print in full, never cut. The column keeps 10.5 pt unless its
+    # longest name would wrap into the next row, which sits 0.285 inch below.
+    title_size = size_to_fit([r[2] for r in rows], col_w - Inches(3.35), 10.5, 8)
     for col, chunk in enumerate((rows[:half], rows[half:])):
         x = MARGIN + col * (col_w + Inches(0.4))
         y = top
-        headers = ("", "Area", "n", "Pass", "Issue", "")
-        widths = [Inches(0.42), col_w - Inches(2.85), Inches(0.4), Inches(0.55),
-                  Inches(0.55), Inches(0.93)]
+        headers = ("#", "", "Area", "n", "Pass", "Issue", "")
+        # The number column holds two digits and a full stop from row 10 on, so
+        # it needs the width; a narrower one wrapped "10." onto three lines.
+        widths = [Inches(0.5), Inches(0.42), col_w - Inches(3.35), Inches(0.4),
+                  Inches(0.55), Inches(0.55), Inches(0.93)]
         hx = x
         for head, wd in zip(headers, widths):
             textbox(s, hx, y, wd, Inches(0.25), head, size=9, bold=True,
                     color=MUTED)
             hx += wd
         y += Inches(0.3)
-        for sid, title, total, passed, issues, worst in chunk:
+        for num, sid, title, total, passed, issues, worst in chunk:
             hx = x
-            cells = [(sid, INK, True), (title, INK, False), (str(total), MUTED, False),
+            cells = [(num, MUTED, False), (sid, INK, True), (title, INK, False),
+                     (str(total), MUTED, False),
                      (str(passed), PASS if passed else MUTED, False),
                      (str(issues), FAIL if issues else MUTED, issues > 0),
                      (worst, SEV_COLOR.get(worst, MUTED), False)]
-            for (text, color, bold), wd in zip(cells, widths):
-                textbox(s, hx, y, wd, Inches(0.26), text, size=10.5, bold=bold,
-                        color=color)
+            for i, ((text, color, bold), wd) in enumerate(zip(cells, widths)):
+                textbox(s, hx, y, wd, Inches(0.26), text,
+                        size=title_size if i == 2 else 10.5, bold=bold, color=color)
                 hx += wd
             y += Inches(0.285)
     footer(s, fd["domain"], n)
@@ -478,9 +571,14 @@ def closing_slide(prs, fd):
     textbox(s, MARGIN, Inches(2.9), BODY_W, Inches(0.9),
             "Every verdict in this deck is evidenced.", size=30, bold=True,
             color=WHITE)
+    # Count the checks rather than printing a constant. An audit that adds X
+    # checks has more than the catalogue's 133, and a deck that says 133 next
+    # to a report that lists 137 is the kind of small contradiction a client
+    # notices first.
+    total = sum(len(sec.get("checks") or []) for sec in fd.get("sections") or [])
     textbox(s, MARGIN, Inches(3.9), BODY_W, Inches(0.9),
-            "The full report lists all 133 checks with the measured value, the "
-            "impact and the exact fix.", size=16,
+            f"The full report lists all {total} checks with the measured value, "
+            "the impact and the exact fix.", size=16,
             color=PALE)
     textbox(s, MARGIN, H - Inches(1.2), BODY_W, Inches(0.5),
             f"Prepared by {fd.get('prepared_by', 'Wellows')}   ·   {fd['audit_date']}",
@@ -504,8 +602,28 @@ def build(domain):
     prs = Presentation()
     prs.slide_width, prs.slide_height = W, H
 
+    crawled_ok = 0
+    try:
+        import json as _json
+        rows = [_json.loads(line) for line in
+                (OUT_ROOT / domain / "data" / "crawl.jsonl").open(encoding="utf-8")]
+        crawled_ok = sum(1 for r in rows if r.get("status") == 200)
+    except Exception:  # noqa: BLE001
+        crawled_ok = 0
+
+    helpers = {"slide_base": slide_base, "textbox": textbox, "rect": rect,
+               "footer": footer, "fit": fit, "_place": _place,
+               "text_width": text_width, "size_to_fit": size_to_fit,
+               "TEXT_INSET": TEXT_INSET,
+               "MARGIN": MARGIN, "BODY_W": BODY_W, "H": H,
+               "crawled_ok": crawled_ok,
+               "colors": {"WHITE": WHITE, "INK": INK, "MUTED": MUTED, "LINE": LINE,
+                          "PASS": PASS, "FAIL": FAIL, "WARN": WARN, "BRAND": BRAND,
+                          "SEV": CHART_SEV, "SEV_TEXT": SEV_COLOR, "CHART": CHART}}
+
     title_slide(prs, fd)
     n = 1
+    dashboard_slide(prs, fd, counts, sev, n := n + 1, helpers)
     summary_slide(prs, fd, counts, sev, n := n + 1)
     narrative_slide(prs, fd, n := n + 1)
     section_table_slide(prs, fd, n := n + 1)
@@ -520,16 +638,14 @@ def build(domain):
     for rank, check in enumerate(top_issues[:6], 1):
         issue_slide(prs, fd, check, rank, n := n + 1)
 
-    for _ in screenshot_slides(prs, fd, domain, n):
+    for _ in criticality_slides(prs, fd, n, helpers):
+        n += 1
+
+    for _ in js_slides(prs, fd, domain, n, helpers):
         n += 1
 
     n = list_slide(prs, fd, "What is already working", "Strengths",
                fd.get("working_well") or [], n := n + 1, color=INK)
-    n = actions_slide(prs, fd, n + 1)
-    needs = [f"{c['id']}: {c.get('needs') or c.get('evidence', '')}"
-             for c in all_checks if c["verdict"] == "Needs client data"]
-    n = list_slide(prs, fd, "What we need from you", "Client data requests", needs,
-               n := n + 1, numbered=True)
     closing_slide(prs, fd)
 
     rd = OUT_ROOT / domain / "report"

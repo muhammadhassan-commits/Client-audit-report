@@ -117,6 +117,10 @@ a { color: var(--brand); text-underline-offset: 4px; }
 .toc .n { font-size: 12px; color: var(--muted); }
 .toc a.active .n { color: var(--brand); }
 .toc .c { font-size: 12px; font-weight: 600; color: var(--bad); }
+/* The badge is rose because it normally counts issues. Under a filter that is
+   not about issues it counts what the filter left, so it drops to neutral
+   rather than painting 72 passing checks in the colour of a problem. */
+.toc .c.neutral { color: var(--ink-2); }
 main { min-width: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 24px;
   position: sticky; top: calc(var(--bar-h) + 1px); z-index: 40; background: #fff; padding-block: 12px; }
@@ -157,6 +161,41 @@ h3 { font-size: 20px; line-height: 24px; letter-spacing: -0.01em; margin: 24px 0
 .glance dd.is-ok { color: var(--ok); } .glance dd.is-bad { color: var(--bad); }
 .sec.hide, .toc li.hide { display: none; }
 #fcount { font-size: 14px; color: var(--ink-2); margin-left: 4px; }
+
+/* Start here: the reading order for a client who opens the report once. The
+   five items are the Critical and High findings, each with who does it, where
+   it was measured and what to do. */
+.start { background: var(--brand); color: #fff; border-radius: 16px; padding: 32px; margin: 0 0 40px; border: 0; }
+.start .eyebrow { color: #fff; opacity: .85; margin-bottom: 8px; }
+.start h2 { color: #fff; font-size: 32px; line-height: 36px; margin-bottom: 10px; }
+.start .lead { color: #fff; opacity: .92; max-width: 78ch; margin: 0 0 24px; font-size: 17px; line-height: 26px; }
+.start ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; counter-reset: fix; }
+.start li { background: #fff; color: var(--ink); border-radius: 12px; padding: 20px 22px; display: grid;
+  grid-template-columns: 44px minmax(0, 1fr); gap: 6px 16px; counter-increment: fix; }
+.start li::before { content: counter(fix); grid-row: 1 / span 4; font-size: 28px; line-height: 1; font-weight: 600;
+  color: var(--brand); padding-top: 2px; }
+.start .fhead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.start .fhead b { font-size: 19px; line-height: 26px; font-weight: 600; color: var(--strong); }
+.start .fwho { font-size: 13px; font-weight: 500; color: var(--ink-2); background: var(--tint); border-radius: 8px; padding: 4px 10px; }
+.start .fwhere, .start .fwhy { margin: 0; font-size: 15px; line-height: 23px; color: var(--ink); }
+.start .fwhere { color: var(--ink-2); }
+.start .fwhere a { color: var(--brand); word-break: break-all; }
+.start .fopen { font-size: 14px; font-weight: 600; color: var(--brand); text-decoration: none; }
+.start .fopen:hover { text-decoration: underline; }
+.start .rest { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin-top: 24px; font-size: 15px; line-height: 23px; }
+.start .rest p { margin: 0; max-width: 72ch; opacity: .92; }
+.start .rest .cta { background: #fff; color: var(--brand); }
+.start .rest .cta:hover { background: var(--blue-fill); }
+.start .rest a.rl { color: #fff; font-weight: 600; }
+@media (max-width: 639px) { .start { padding: 22px; border-radius: 12px; } .start h2 { font-size: 26px; line-height: 30px; }
+  .start li { grid-template-columns: 32px minmax(0, 1fr); padding: 16px; } .start li::before { font-size: 22px; } }
+
+/* The full appendix is folded until the reader asks for it. */
+.sec.folded { display: none; }
+.unfold { font: inherit; font-size: 15px; font-weight: 600; color: #fff; background: var(--brand); border: 0;
+  border-radius: 12px; padding: 12px 18px; cursor: pointer; margin-top: 8px; }
+.unfold:hover { background: var(--brand-hover); }
+.unfold[aria-expanded="true"] { background: #fff; color: var(--brand); border: 1px solid var(--line-stronger); }
 
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: #fff; margin: 16px 0; }
 table { border-collapse: collapse; width: 100%; font-size: 15px; }
@@ -281,7 +320,8 @@ a.u:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border
 .cta-panel { flex: 0 0 auto; }
 @media (max-width: 639px) { .ctapanel { padding: 20px; }
   .cta-panel { width: 100%; } }
-@media print { .ctapanel { background: none; border: 1px solid var(--line); } }
+@media print { .start { background: none; color: var(--ink); border: 2px solid var(--brand); }
+  .start h2, .start .lead, .start .eyebrow, .start .rest p { color: var(--ink); } .ctapanel { background: none; border: 1px solid var(--line); } }
 /* Deep links */
 td.id a.anchor { color: var(--brand); text-decoration: none; }
 td.id a.anchor:hover { text-decoration: underline; }
@@ -292,6 +332,11 @@ tr:target { background: var(--blue-surface); box-shadow: inset 3px 0 0 var(--bra
 /* References */
 .refs { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
 .refs-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: -0.03em; color: var(--brand); }
+/* A benchmark of ours is not a standard, so it is labelled apart from the
+   Reference row and carries no external link. */
+.refs.own { border-top: 0; padding-top: 0; margin-top: 10px; }
+.refs.own .refs-label { color: var(--ink-2); }
+.ownnote { font-size: 13px; color: var(--ink-2); }
 a.ref { font-size: 13px; color: var(--brand); text-decoration: underline; text-underline-offset: 4px; }
 a.ref:hover { text-decoration: none; }
 /* Captures */
@@ -405,7 +450,7 @@ a.ref:hover { text-decoration: none; }
     topbar.classList.toggle('pinned', scrollY > 8);
     // Count only what is on screen, so a filter does not leave the progress
     // readout and the contents rail pointing at hidden sections.
-    var secs = allSecs.filter(function (s) { return !s.classList.contains('hide'); });
+    var secs = allSecs.filter(function (s) { return !s.classList.contains('hide') && !s.classList.contains('folded'); });
     var line = innerHeight * 0.3, idx = 0;
     secs.forEach(function (s, i) { if (s.getBoundingClientRect().top <= line) idx = i; });
     if (p >= 99) idx = secs.length - 1;
@@ -413,7 +458,7 @@ a.ref:hover { text-decoration: none; }
     if (cur) where.textContent = 'Section ' + (idx + 1) + ' of ' + secs.length + ' · ' + cur.dataset.title;
     allSecs.forEach(function (s) { var a = links[s.id]; if (!a) return;
       a.classList.toggle('active', s === cur);
-      a.parentElement.classList.toggle('hide', s.classList.contains('hide')); });
+      a.parentElement.classList.toggle('hide', s.classList.contains('hide') || s.classList.contains('folded')); });
   }
   addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
   addEventListener('resize', update); update();
@@ -425,6 +470,7 @@ a.ref:hover { text-decoration: none; }
       (f === 'need' && v === 'need') || (f === 'urgent' && v === 'issue' && (s === 'critical' || s === 'high'));
   }
   function applyFilter(f) {
+    if (f !== 'all') unfold();
     var shown = 0;
     document.querySelectorAll('tr[data-v]').forEach(function (tr) {
       var ok = matches(f, tr);
@@ -436,11 +482,30 @@ a.ref:hover { text-decoration: none; }
     // looking like matches, and a check section with nothing left is hidden
     // instead of showing an empty table.
     document.querySelectorAll('.sec').forEach(function (sec) {
-      if (f === 'all') { sec.classList.remove('hide'); return; }
-      if (sec.dataset.checks) {
+      if (f === 'all') { sec.classList.remove('hide'); }
+      else if (sec.dataset.checks) {
         sec.classList.toggle('hide', sec.querySelectorAll('tr[data-v]:not(.hide)').length === 0);
       } else {
         sec.classList.add('hide');
+      }
+      // The contents badge has to count what the filter left, or the rail adds
+      // up to more than the filter says. The build-time figure is kept in
+      // data-c0 so "All checks" can put it back.
+      if (!sec.dataset.checks) { return; }
+      var a = links[sec.id];
+      if (!a) { return; }
+      var badge = a.querySelector('.c');
+      if (!badge) { return; }
+      if (badge.dataset.c0 === undefined) { badge.dataset.c0 = badge.textContent; }
+      if (f === 'all') {
+        badge.textContent = badge.dataset.c0;
+        badge.classList.remove('neutral');
+        badge.title = badge.dataset.c0 ? badge.dataset.c0 + ' issues in this section' : '';
+      } else {
+        var n = sec.querySelectorAll('tr[data-v]:not(.hide)').length;
+        badge.textContent = String(n);
+        badge.classList.toggle('neutral', f === 'pass' || f === 'need');
+        badge.title = n + (n === 1 ? ' check' : ' checks') + ' shown here by this filter';
       }
     });
     if (count) {
@@ -458,13 +523,29 @@ a.ref:hover { text-decoration: none; }
     if (hit) applyFilter(f);
     return !!hit;
   }
+  // The check sections start folded. Any route into them (the button, a
+  // contents link, a deep link to a check, a filter) opens them first.
+  var foldBtn = document.getElementById('unfold');
+  var folded = Array.prototype.slice.call(document.querySelectorAll('.sec.folded'));
+  function unfold() {
+    folded.forEach(function (s) { s.classList.remove('folded'); });
+    if (foldBtn) { foldBtn.setAttribute('aria-expanded', 'true'); foldBtn.textContent = 'All checks are shown below'; foldBtn.disabled = true; }
+    update();
+  }
+  if (foldBtn) foldBtn.addEventListener('click', unfold);
+  function openHash() {
+    var hs = location.hash; if (!hs || hs.length < 2) return;
+    var el = document.getElementById(hs.slice(1)); if (!el) return;
+    if (el.closest('.sec.folded')) { unfold(); el.scrollIntoView(); }
+  }
+  addEventListener('hashchange', openHash); openHash();
   chips.forEach(function (c) { c.addEventListener('click', function () { press(c.dataset.f); }); });
 
   // Overview legend rows set the filter as well as jumping to the checks. The
   // href already points at #detail, so this only enriches a link that works
   // without script.
   var MAP = {pass: 'pass', issue: 'issue', need: 'need', critical: 'urgent', high: 'urgent'};
-  document.querySelectorAll('#overview a[data-filter]').forEach(function (a) {
+  document.querySelectorAll('#overview a[data-filter], #start a[data-filter]').forEach(function (a) {
     a.addEventListener('click', function () {
       var f = MAP[a.dataset.filter];
       if (f) press(f);
