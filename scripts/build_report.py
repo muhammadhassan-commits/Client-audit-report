@@ -17,9 +17,14 @@ from common import KIT_DIR, OUT_ROOT, load_json, normalize_domain
 
 VERDICTS = {"Pass": "pass", "Issue": "issue", "Needs client data": "need", "Not tested": "nt", "Not applicable": "na"}
 SEVERITIES = ["Critical", "High", "Medium", "Low"]
-HEDGES = re.compile(r"\b(may|might|possibly|could potentially|consider|perhaps|it seems)\b", re.I)
+# "May" as a month name is not a hedge, so a date such as "7 May 2026" passes
+# while "may limit" is still caught.
+HEDGES = re.compile(
+    r"\b(may(?! \d{4}\b)(?<!\d May)|might|possibly|could potentially|consider|perhaps|it seems)\b",
+    re.I)
 E = html.escape
 REFS = {}
+OWN = {}
 
 
 def catalogue_ids():
@@ -119,6 +124,46 @@ def split_source(text):
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"']+")
 
 
+def urls_in(text):
+    """Every address in a piece of evidence, in order, without duplicates.
+
+    The Start here panel lifts these out of the prose so the developer sees
+    what to open before reading the paragraph. Trailing punctuation is dropped
+    the same way linkify drops it.
+    """
+    seen, out = set(), []
+    for m in URL_IN_TEXT.finditer(text or ""):
+        url = m.group(0).rstrip(".,;:)]")
+        if url and url not in seen:
+            seen.add(url)
+            out.append(url)
+    return out
+
+
+def linkify_short(text):
+    """Linkify prose, hiding https:// but never http://.
+
+    The Start here panel prints addresses inside a sentence, where a leading
+    https:// is noise. An http:// address is the opposite: where it appears in
+    this report it is usually the finding itself, so the scheme stays visible.
+    """
+    out, last = [], 0
+    for m in URL_IN_TEXT.finditer(text or ""):
+        url, tail = m.group(0), ""
+        while url and url[-1] in ".,;:)]":
+            tail = url[-1] + tail
+            url = url[:-1]
+        out.append(E(text[last:m.start()]))
+        if url:
+            shown = url[len("https://"):] if url.startswith("https://") else url
+            out.append(f'<a href="{E(url)}" target="_blank" rel="noopener noreferrer">'
+                       f'{E(shown)}</a>')
+        out.append(E(tail))
+        last = m.end()
+    out.append(E(text[last:]))
+    return "".join(out)
+
+
 def linkify(text):
     """Escape prose and turn every address in it into a link you can click.
 
@@ -197,8 +242,22 @@ def load_references():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     sources = data.get("sources", {})
+    # _own_practice names the checks whose threshold is a Wellows bar rather
+    # than a published rule. It was written and then never printed, which let
+    # several reports present our own benchmarks as though Google set them.
+    global OWN
+    OWN = dict(data.get("_own_practice", {}))
     return {cid: [sources[k] for k in keys if k in sources]
             for cid, keys in data.get("checks", {}).items()}
+
+
+def own_practice_html(cid):
+    """Say so, under the finding, when the benchmark is ours and not Google's."""
+    note = OWN.get(cid)
+    if not note:
+        return ""
+    return (f'<div class="refs own"><span class="refs-label">Wellows benchmark</span>'
+            f'<span class="ownnote">{E(note)}</span></div>')
 
 
 def reference_html(refs):
@@ -252,7 +311,27 @@ def screenshot_section(domain):
 
 # Status colours, the same ones the stacked bar uses, so a reader who learns the
 # legend once can read every chart in the report.
-HIDDEN_SECTIONS = {"L"}      # rendered nowhere, so nothing may link to them
+# Sections to leave out of this report, read from findings.json's optional
+# "hide_sections" list. They are rendered nowhere, so nothing may link to them,
+# and they are left out of every count, which keeps the charts, the legend and
+# the contents in agreement. Dropping a section is a per-client presentation
+# choice, so it lives with the audit rather than here.
+HIDDEN_SECTIONS = set()   # set per audit in main()
+
+
+def hidden_sections(fd):
+    """The sections this audit leaves out, with a warning when that hides a finding."""
+    hide = {str(s) for s in (fd.get("hide_sections") or [])}
+    for s in fd["sections"]:
+        if s["id"] not in hide:
+            continue
+        bad = [c["id"] for c in s["checks"]
+               if c["verdict"] == "Issue" and c.get("severity") in ("Critical", "High")]
+        if bad:
+            print(f"WARN  section {s['id']} is hidden but holds {', '.join(bad)}: "
+                  f"the client will not see it. Drop it from hide_sections, or lower "
+                  f"the severity with a reason.")
+    return hide
 C_PASS, C_CRIT, C_HIGH = "#10B981", "#9F1239", "#E11D48"
 C_MED, C_LOW, C_NEED, C_NT = "#D97706", "#94A3B8", "#F59E0B", "#CBD5E1"
 
@@ -354,7 +433,10 @@ def overview_section(domain, fd, allc, vc, sc):
     seen = {}
     jl = OUT_ROOT / domain / "data" / "crawl.jsonl"
     if jl.is_file():
-        for line in jl.read_text(encoding="utf-8").splitlines():
+        # split("\n"), not splitlines(). str.splitlines() also breaks on U+2028,
+        # U+2029 and U+0085, which a page's own meta description can contain, and
+        # a record split that way fails to parse and disappears from the counts.
+        for line in jl.read_text(encoding="utf-8").split("\n"):
             try:
                 r = json.loads(line)
             except ValueError:
@@ -404,22 +486,30 @@ def crawled_section(domain, fd):
     crawl.jsonl and the saved page set rather than anything hand written.
     """
     rows = {}
+    # split("\n") for the reason given in overview_charts: splitlines() breaks on
+    # U+2028 and would silently drop any page whose own text contains one.
     for line in (OUT_ROOT / domain / "data" / "crawl.jsonl").read_text(
-            encoding="utf-8").splitlines() if (OUT_ROOT / domain / "data" / "crawl.jsonl").is_file() else []:
+            encoding="utf-8").split("\n") if (OUT_ROOT / domain / "data" / "crawl.jsonl").is_file() else []:
         try:
             r = json.loads(line)
         except ValueError:
             continue
         if r.get("url"):
             rows[r["url"]] = {"status": r.get("status"), "title": r.get("title"),
-                              "words": r.get("word_count")}
+                              "words": r.get("word_count"),
+                              "error": r.get("error") or r.get("challenge")}
     pages = load_json(domain, "pages_summary.json") or {}
     for url, r in pages.items():
         keep = rows.get(url) or {}
         rows[url] = {"status": r.get("status") or keep.get("status"),
                      "title": r.get("title") or keep.get("title"),
-                     "words": r.get("words") or keep.get("words")}
-    rows = {u: r for u, r in rows.items() if r.get("status")}
+                     "words": r.get("words") or keep.get("words"),
+                     "error": keep.get("error")}
+    # Keep the addresses that never answered. A URL the audit asked for and did
+    # not get is part of what was checked, and on a site where most of them fail
+    # it is the part the client most needs to see, so it belongs in this list
+    # rather than being filtered out of it.
+    rows = {u: r for u, r in rows.items() if r.get("status") or r.get("error")}
     if not rows:
         return "", 0
     out = []
@@ -428,6 +518,11 @@ def crawled_section(domain, fd):
         st = str(r.get("status") or "")
         cls = "is-ok" if st == "200" else "is-bad"
         words = f'{r["words"]:,} words' if r.get("words") else ""
+        if not st:
+            err = str(r.get("error") or "")
+            st = ("redirect loop" if "edirect" in err
+                  else "timed out" if "imeout" in err or "imed out" in err
+                  else "no response")
         out.append(f'<tr><td><a class="u" href="{E(url)}" target="_blank" rel="noopener">'
                    f'{E(url)}</a></td><td><span class="pill {cls}">{E(st)}</span></td>'
                    f'<td>{E(r.get("title") or "")}</td><td class="num">{E(words)}</td></tr>')
@@ -452,7 +547,10 @@ def js_section(domain):
         return "", 0
     rendered = (load_json(domain, "render.json") or {}).get("pages", {})
     cards = []
-    for on in sorted(shots.glob("js-on-*.png"))[:4]:
+    # All captured pages, not the first few: the page with the largest gap
+    # between the two states is the reason this section exists, and sorting is
+    # alphabetical, so a cap here can cut exactly the page worth showing.
+    for on in sorted(shots.glob("js-on-*.png")):
         off = shots / on.name.replace("js-on-", "js-off-", 1)
         if not off.is_file():
             continue
@@ -479,10 +577,32 @@ def js_section(domain):
         for u, e in rendered.items():
             if re.sub(r"[^a-z0-9]+", "-", u.lower())[-60:] == slug and e.get("js_parity"):
                 jp = e["js_parity"]
-                note = (f'<p class="jsnote">With JavaScript switched off this page keeps '
+                note = (f'With JavaScript switched off this page keeps '
                         f'{int(jp["words_share"] * 100)} percent of its words and '
-                        f'{int(jp["links_share"] * 100)} percent of its links, and the main '
-                        f'heading is {"the same" if jp["h1_same"] else "different"}.</p>')
+                        f'{int(jp["links_share"] * 100)} percent of its links in its code, and '
+                        f'the main heading is '
+                        f'{"the same" if jp["h1_same"] else "different"}.')
+                # The figures above count the words in the markup. The two images
+                # are of what a reader actually sees, so when a lot of that text
+                # stays collapsed until a script opens it, the note has to say so
+                # or it reads as a contradiction of the picture beside it.
+                pp = e.get("painted_parity") or {}
+                painted = pp.get("words_share")
+                if painted is not None and painted < 0.9:
+                    note += (f' On screen the difference is larger: only '
+                             f'{int(painted * 100)} percent of the visible words are drawn.')
+                    # Only say the code still carries the text when the code
+                    # measurement says so. On a page assembled in the browser it
+                    # does not, and the sentence then contradicts M1.
+                    if jp["words_share"] >= 0.9:
+                        note += (' The rest sit in sections that stay closed until a script '
+                                 'opens them, so the words are still in the code for a '
+                                 'crawler to read.')
+                    else:
+                        note += (f' The words are not in the code either: the page delivers '
+                                 f'{int(jp["words_share"] * 100)} percent of them before any '
+                                 f'script runs, which is the measurement reported under M1.')
+                note = f'<p class="jsnote">{note}</p>'
                 break
         cards.append(f'<div class="shotrow"><h3>{E(url)}</h3>{note}'
                      f'<div class="shots">{"".join(pair)}</div></div>')
@@ -530,7 +650,10 @@ def agent_matrix(domain):
             f"<th>HTTP ({len(keys)} key URLs)</th><th>Challenge</th><th>Size vs Chrome (home)</th><th>Opt-out signals</th></tr>")
     urls = "".join(f"<li><b>{E(k)}</b>: <code>{E(u)}</code></li>" for k, u in ca["key_urls"].items())
     deps = json.loads((KIT_DIR / "framework" / "agents.json").read_text())["engine_dependencies"]
-    drows = "".join(f"<tr><td class='ck'>{E(d['engine'])}</td><td>{E(d['reads_through'])}</td><td>{E(d['must_allow'])}</td></tr>" for d in deps)
+    # The map is about crawlers. An engine with no documented crawler has nothing this test measured, so
+    # it is left out rather than listed beside an answer test that may not have covered it.
+    deps = [d for d in deps if d.get("reads_through") != "No documented crawler"]
+    drows ="".join(f"<tr><td class='ck'>{E(d['engine'])}</td><td>{E(d['reads_through'])}</td><td>{E(d['must_allow'])}</td></tr>" for d in deps)
     return (f"<p class='intro'>Key URLs tested:</p><ul class='intro'>{urls}</ul>"
             f"<div class='table-wrap'><table><thead>{head}</thead><tbody>{''.join(rows)}</tbody></table></div>"
             f"<p class='intro'>{E(ca.get('method_note', ''))}</p>"
@@ -551,6 +674,9 @@ def build(domain):
         for e in errors:
             print("ERROR", e)
         sys.exit(1)
+
+    global HIDDEN_SECTIONS
+    HIDDEN_SECTIONS = hidden_sections(fd)
 
     shown = [s for s in fd["sections"] if s["id"] not in HIDDEN_SECTIONS]
     allc = [c for s in shown for c in s["checks"]]
@@ -576,16 +702,53 @@ def build(domain):
     # Each top issue carries its severity and a link straight to the check,
     # so the reader can judge and jump without scrolling the appendix.
     by_id = {c["id"]: c for c in allc}
+
+    # Who does it and by when, read off the action plan rather than invented.
+    WHEN = {"P0": "today", "P1": "this week", "P2": "this month", "P3": "when you can"}
+    owner_of = {}
+    for act in fd.get("actions", []):
+        for cid in [x.strip() for x in str(act.get("checks", "")).split(",") if x.strip()]:
+            owner_of.setdefault(cid, (act.get("owner", ""),
+                                      WHEN.get(act.get("priority", ""), "")))
+
+    # Each Start here item can carry its own wording. "who", "where" and "why"
+    # are written for the panel, because the panel is read by someone deciding
+    # what to do today, not by someone auditing a check. When they are absent
+    # the item falls back to the check's own evidence and the action plan, so a
+    # findings file that has not been written for the panel still renders.
     tops = []
+    top_sevs = []
     for t in es.get("top_issues", []):
         src = by_id.get(t["id"], {})
         sev = src.get("severity", "")
-        badge = pill(f"{sev} issue", "s-" + sev.lower()) if sev else ""
+        if sev:
+            top_sevs.append(sev)
+        badge = pill(sev, "s-" + sev.lower()) if sev else ""
+
+        if t.get("who"):
+            chip = f'<span class="fwho">{E(t["who"])}</span>'
+        else:
+            who, when = owner_of.get(t["id"], ("", ""))
+            chip = (f'<span class="fwho">{E(", ".join(x for x in (who, when) if x))}</span>'
+                    if who or when else "")
+
+        if t.get("where"):
+            where = f'<p class="fwhere">{linkify_short(t["where"])}</p>'
+        else:
+            # Lift the addresses out of the evidence so the developer sees what
+            # to open before reading the paragraph.
+            urls = urls_in(src.get("evidence", ""))[:3]
+            links_html = ", ".join(
+                f'<a href="{E(u)}" target="_blank" rel="noopener noreferrer">'
+                f'{E(u.replace("https://", "").replace("http://", ""))}</a>' for u in urls)
+            where = f'<p class="fwhere">{links_html}</p>' if urls else ""
+
+        why = t.get("why") or t.get("fix", "")
         tops.append(
-            f'<li><div class="tophead"><b>{E(t["title"])}</b>{badge}'
-            f'<a class="jump chk" href="#c-{E(t["id"])}">Check {E(t["id"])}</a></div>'
-            f'<span>{E(src.get("evidence", ""))}</span>'
-            f'<span class="fixline"><b>Fix:</b> {E(t["fix"])}</span></li>')
+            f'<li><div class="fhead">{badge}<b>{E(t["title"])}</b>{chip}</div>'
+            f'{where}<p class="fwhy">{linkify(why)}</p>'
+            f'<a class="fopen" href="#c-{E(t["id"])}">Open the full check '
+            f'({E(t["id"])}) &rarr;</a></li>')
     top = "".join(tops)
     paras = "".join(f"<p>{E(p)}</p>" for p in es.get("paragraphs", []))
     # Key figures sit beside the narrative. Every one is measured, not derived
@@ -611,6 +774,57 @@ def build(domain):
                  f'<a href="#crawled">See every URL that was checked</a>.</p>')
     # The charts open the report. The executive summary, its At a glance panel
     # and the top-issue list were all restating counts the Overview now draws.
+    if top:
+        urgent_now = sc["Critical"] + sc["High"]
+        n_top = len(tops)
+        word = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five",
+                6: "Six"}.get(n_top, str(n_top))
+        # "Remaining" has to mean what is not in the list above, so subtract the
+        # severities actually listed. Subtracting Critical and High alone
+        # overstates the remainder whenever a Medium is promoted into the list.
+        rest_by_sev = {name: sc[name] - top_sevs.count(name)
+                       for name in ("Critical", "High", "Medium", "Low")}
+        rest_n = sum(rest_by_sev.values())
+        bits = [f"{name} ({n})" for name, n in rest_by_sev.items() if n]
+        rest_line = (
+            f'<p>The remaining {rest_n} issues are {" and ".join(bits)}. They are real '
+            f'but none of them needs attention before the {n_top.__str__()} above. They are '
+            f'listed in full in the appendix below, with the measured value and the exact fix '
+            f'for each, and the <a class="rl" href="#detail" data-filter="issue">Issues found</a> '
+            f'filter narrows the appendix to them.</p>') if rest_n > 0 else ""
+        # Describe the list by the severities actually in it. The old sentence
+        # claimed "the only Critical and High findings" whenever the list was
+        # long enough, which was wrong on any audit whose top five included a
+        # Medium, and it asserted universal crawler access on every site
+        # regardless of what the crawler evidence said.
+        listed = [name for name in ("Critical", "High", "Medium", "Low")
+                  if top_sevs.count(name)]
+        listed_bits = [f"{top_sevs.count(name)} {name}" for name in listed]
+        if len(listed_bits) == 1:
+            listed_phrase = listed_bits[0]
+        else:
+            listed_phrase = ", ".join(listed_bits[:-1]) + " and " + listed_bits[-1]
+        covers_all_urgent = (top_sevs.count("Critical") >= sc["Critical"]
+                             and top_sevs.count("High") >= sc["High"])
+        lead = es.get("start_lead") or (
+            f"{vc['Pass']} of {sum(vc.values())} checks pass. The {word.lower()} items below are "
+            f"{listed_phrase}"
+            + (", which is every Critical and High finding on the site, "
+               if covers_all_urgent and urgent_now
+               else ", chosen as where to start ")
+            + f"out of {issues_total} issues.")
+        body.append(
+            f'<section class="sec start" id="start" data-title="Start here">'
+            f'<p class="eyebrow">Start here</p>'
+            f'<h2>{E(word)} things to fix on {E(domain)}, in this order</h2>'
+            f'<p class="lead">{E(lead)}</p>'
+            f'<ol>{top}</ol>'
+            f'<div class="rest">{rest_line}'
+            f'<a class="cta" href="https://calendly.com/technical-audit-by-wellows/website-audit" '
+            f'target="_blank" rel="noopener noreferrer">Schedule Your Free Audit Call</a>'
+            f'</div></section>')
+        toc.append(("start", "", "Start here", 0))
+
     body.append('<section class="sec" id="overview" data-title="Overview">'
                 '<h2>Overview</h2><p class="lede">The whole audit at a glance. '
                 'Every bar below is a link: click it to open the checks it counts.</p>'
@@ -622,8 +836,10 @@ def build(domain):
     toc.append(("overview", "", "Overview", 0))
     if crawled_html:
         body.append(f'<section class="sec" id="crawled" data-title="Crawled URLs">'
-                    f'<h2>Crawled URLs</h2><p class="lede">Every page this audit read, with the '
-                    f'status it returned. Each address opens in a new tab.</p>'
+                    f'<h2>Crawled URLs</h2><p class="lede">Every address this audit requested, '
+                    f'with what came back. An address that never answered is listed too, '
+                    f'because asking for it and getting nothing is part of the result. Each '
+                    f'address opens in a new tab.</p>'
                     f'{crawled_html}</section>')
         toc.append(("crawled", "", "Crawled URLs", n_crawled))
 
@@ -660,10 +876,17 @@ def build(domain):
                 f'<ul class="well">{well}</ul></section>')
     toc.append(("well", "", "What is already working", 0))
 
+    # The appendix is folded behind a button, so the report opens on the five
+    # things to fix rather than on a wall of 130-odd rows. Any route into it,
+    # including a contents link or a filter, unfolds it first.
+    first_sec = "s-" + (fd["sections"][0]["id"].lower() if fd["sections"] else "ai")
     body.append('<section class="sec appendix-open" id="detail" data-title="Every check in full">'
                 '<h2>Every check in full</h2>'
                 f'<p class="intro">All {len(allc)} checks, grouped by area, each with the measured value and '
-                'the exact fix. Use the filters above to narrow this to issues only.</p></section>')
+                'the exact fix. Use the filters above to narrow this to issues only.</p>'
+                f'<button class="unfold" id="unfold" type="button" aria-expanded="false" '
+                f'aria-controls="{first_sec}">Show every check (the full appendix)</button>'
+                '</section>')
     toc.append(("detail", "", "Every check in full", 0))
 
     for s in fd["sections"]:
@@ -690,6 +913,7 @@ def build(domain):
             # Every check is its own anchor, so the summary, the action plan
             # and a pasted link all land on the exact row.
             anchor = "c-" + c["id"]
+            fx += own_practice_html(c["id"])
             fx += reference_html(REFS.get(c["id"], []))
             rows.append(f'<tr id="{anchor}" data-v="{v}" data-s="{sev}">'
                         f'<td class="id"><a class="anchor" href="#{anchor}" '
@@ -701,7 +925,7 @@ def build(domain):
         # else (summary, plan, captures, method) is narrative and is stepped
         # out of the way when a filter is on, rather than left behind looking
         # like a result.
-        body.append(f'<section class="sec" id="{sid}" data-checks="1" data-title="{E(s["title"])}"><h2><span class="secnum">{E(s["id"])}</span>{E(s["title"])}</h2>'
+        body.append(f'<section class="sec folded" id="{sid}" data-checks="1" data-title="{E(s["title"])}"><h2><span class="secnum">{E(s["id"])}</span>{E(s["title"])}</h2>'
                     f'<p class="intro">{E(s.get("intro", ""))}</p>'
                     '<div class="table-wrap"><table><thead><tr><th>ID</th><th>Check</th><th>Verdict</th><th>Evidence</th><th>Fix</th></tr></thead>'
                     f'<tbody>{"".join(rows)}</tbody></table></div>{extra}</section>')
@@ -721,15 +945,16 @@ def build(domain):
             '<section class="sec" id="prompts" data-title="Questions we will track">'
             '<h2>Questions we will track</h2>'
             '<p class="lede">These are the questions a customer actually types, into Google '
-            'and into assistants such as ChatGPT, Perplexity and Gemini. We record today '
+            'and into AI assistants. We record today '
             'whether an answer names you, then ask the same questions again after the fixes '
             'in this report are live. That is how the work gets measured: not by a ranking '
             'position, but by whether the engines start naming you when somebody asks.</p>'
             f'<ol class="prompts">{ps}</ol></section>')
         toc.append(("prompts", "", "Questions we will track", 0))
 
-    toc_html = "".join(f'<li><a href="#{i}" data-t="{i}"><span class="n">{E(n)}</span><span>{E(t)}</span>'
-                       f'<span class="c">{c if c else ""}</span></a></li>' for i, n, t, c in toc)
+    toc_html = "".join(
+        f'<li><a href="#{i}" data-t="{i}"><span class="n">{E(n)}</span><span>{E(t)}</span>'
+        f'<span class="c">{c if c else ""}</span></a></li>' for i, n, t, c in toc)
     urgent_n = sc["Critical"] + sc["High"]
     chips = [("all", "All checks", len(allc)),
              ("issue", "Issues found", vc["Issue"]),

@@ -1,16 +1,14 @@
 # Wellows Site Audit Kit
 
-Pass a domain and get a client-ready **Technical SEO, AEO, GEO and LLM accessibility** report. The report is Wellows-branded, has a reading-progress bar, filters and light/dark mode, and gives every check an evidenced verdict.
+Pass a domain and get a client-ready **Technical SEO, AEO, GEO and LLM accessibility** report. The report is Wellows-branded, has a reading-progress bar and filters, and gives every check an evidenced verdict.
+
+New to the kit? Read `START-HERE.md`: install, run, change and update, in plain steps.
 
 ## Setup (once)
 
 1. Unzip anywhere, e.g. `~/audits/wellows-site-audit/`.
 2. Install Python 3.10+ and Claude Code (terminal, desktop Code tab, or IDE).
-3. Optional, for speed data: get a free PageSpeed Insights API key (Google Cloud console > APIs > PageSpeed Insights API > Credentials). Then:
-   ```
-   export PSI_API_KEY=your_key          # macOS / Linux
-   setx PSI_API_KEY your_key            # Windows
-   ```
+3. Run the setup: double-click `setup-windows.bat` (Windows) or `setup-mac.command` (Mac), or run `python scripts/setup_kit.py`. It installs the packages and Chromium, writes `.env`, asks for a PageSpeed Insights key (optional, for speed data) and checks HTTPS from this computer.
 4. Open Claude Code **in this folder**, so it reads `CLAUDE.md` and the `/audit` command:
    ```
    cd ~/audits/wellows-site-audit
@@ -41,19 +39,19 @@ out/socialchamp.com/data/                                          <- raw eviden
 
 ```
 python3 -m pip install -r requirements.txt
-python3 scripts/run_all.py example.com --max-pages 150
+python3 scripts/run_all.py example.com --max-pages 50 --link-check 120
 # write out/example.com/findings.json (see framework/findings-schema.md)
 python3 scripts/build_report.py example.com
 ```
 
 ## What it checks
 
-133 checks in 18 areas, listed in `framework/checks.md`:
+134 checks in 18 areas, listed in `framework/checks.md`:
 - LLM and search crawler access for 28 agents (robots.txt, HTTP status, challenge pages, opt-outs, llms.txt)
 - Crawlability, URLs, canonicals, meta, headings, content, media and links
 - Structured data and entity, and social tags
 - Core Web Vitals and Lighthouse
-- Security and exposed paths
+- Security, exposed paths, and injected or cloaked code
 - Rendering parity and content parsing
 - AEO, GEO, and monitoring and operations
 
@@ -108,7 +106,7 @@ AUDIT_USERS=you@wellows.com:devpassword AUDIT_ALLOWED_DOMAINS=example.com uvicor
 ## Limits to know
 
 - **Network:** crawler tests use each vendor's user agent from your network, not from the crawler's IPs. How the CDN treats the real crawlers needs the client's CDN logs; the report lists this as a data request.
-- **Request rate:** 2 requests per second, about 150 pages by default. Exposed-path checks are one GET each. No logins, forms or exploitation.
+- **Request rate:** 2 requests per second, 50 important pages by default. Exposed-path checks are one GET each. No logins, forms or exploitation.
 - **Client data:** Search Console, Bing Webmaster Tools, CDN and analytics data must come from the client. Each item names the exact dashboard.
 - **Permission:** run it only on domains you own or are engaged to audit.
 

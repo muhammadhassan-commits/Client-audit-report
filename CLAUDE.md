@@ -17,11 +17,14 @@ specific and evidenced**. Never invent a value.
 | `framework/checks.md` | Every check the report must cover, with ID, benchmark, default severity and evidence source |
 | `framework/agents.json` | 28 AI, search and link-preview crawlers with real user agents, plus the engine-to-crawler map |
 | `framework/findings-schema.md` | The exact `findings.json` format and the rules the builder enforces |
-| `scripts/` | Evidence collectors (01 to 06), `run_all.py`, `build_report.py` and `07_build_deck.py` |
+| `framework/audit-lessons.md` | Traps from past audits, each with the check to run instead, and the two-judge quality review |
+| `scripts/` | Evidence collectors (01 to 06, and 09 for script integrity), `run_all.py`, `build_report.py` and `07_build_deck.py` |
+| `scripts/setup_kit.py` | One-time setup on a new computer (`setup-windows.bat`, `setup-mac.command` run it) |
+| `scripts/make_package.py` | Builds the kit as one zip to hand to a colleague, without keys or client data |
 | `templates/report.html` | The client report, built to the Wellows design system |
 | `templates/fonts/` | Parkinsans, inlined into every report at build time |
 | `framework/references.json` | The standard behind each check, printed under the finding |
-| `out/<domain>/data/` | Raw evidence (JSON, robots.txt, llms.txt, crawl.jsonl, screenshots) |
+| `out/<domain>/data/` | Raw evidence (JSON, robots.txt, llms.txt, crawl.jsonl, screenshots, flagged scripts) |
 | `out/<domain>/findings.json` | Your verdicts (you write this) |
 | `out/<domain>/report/` | The built HTML report, the .pptx client deck and summary.md |
 
@@ -89,6 +92,7 @@ Read everything in `out/<domain>/data/`, especially:
 - `server.json`
 - `performance.json`
 - `render.json`
+- `script_integrity.json`
 - `robots.txt`
 - `llms*.txt`
 
@@ -103,11 +107,16 @@ Do the checks the catalogue marks Manual: a schema-vs-visible-content spot check
 
 ### 5. Write `out/<domain>/findings.json`
 
-Follow `framework/findings-schema.md`. Every ID in `framework/checks.md` appears exactly once. Add extra checks you judge necessary as `X1`, `X2`, ... and say so in the method notes.
+Read `framework/audit-lessons.md` first, and check the lesson for each check
+before writing its verdict. Follow `framework/findings-schema.md`. Every ID in `framework/checks.md` appears exactly once. Add extra checks you judge necessary as `X1`, `X2`, ... and say so in the method notes.
 
 ### 6. Build the report and the client deck
 
 Run `python3 scripts/build_report.py <domain>`. Fix every ERROR, rewrite every WARN, and rebuild until the build is clean.
+
+Then run the two-judge quality review in `framework/audit-lessons.md` on the
+draft, without asking. Apply the rulings and rebuild. Skip it only when the user
+says so.
 
 Then run `python3 scripts/07_build_deck.py <domain>` for the PowerPoint. It reads the
 same findings.json and places the screenshots from `data/shots/`. With no screenshots,
@@ -146,6 +155,28 @@ the markup, not H2 findings about the link being down.
 ### The network limitation (state it once in the method notes)
 
 Crawler user-agent tests run from the auditor's network, not from each crawler's IP ranges. They prove robots.txt rules and how the server or CDN treats that user agent. How the CDN treats the real crawler IPs is AI11, Needs client data. Never claim a real crawler is or is not blocked from UA tests alone, except where robots.txt itself blocks it.
+
+### Injected or cloaked code (L9)
+
+`09_script_integrity.py` finds candidates. It never decides. Before writing L9:
+- **Decode every `high` script by parsing it, never by running it.** The code
+  is saved in `data/flagged_scripts/` as .txt. Evaluate its constant arithmetic
+  or string table in Python, and save the readable result beside it as
+  `<hash>.decoded.txt`, so the evidence shows how it was read. Never run it in a
+  browser or Node, and never request a host name the code builds.
+- **Say what it does:** what it hides from (the user-agent test), what it
+  sends and where, and what it runs. If it builds a domain from the date,
+  rebuild the domain for the audit date and match it to a host in
+  `runtime_hosts` or in PageSpeed's console errors. That match is the proof.
+- **A `review` script, an unknown script host or a runtime-only host is a
+  question, not a finding.** Name its owner (a plugin, a vendor, the CDN) or
+  decode it. Write Pass only when every one is named.
+- **A confirmed injection is Critical.** Put it first in the reply to the user,
+  because the client has to hear about it before the report goes out. The fix
+  is a backup, the host's malware scan and new passwords, then removing the
+  code at its source, then purging every cache.
+- **A Pass states what was scanned:** the pages, the scripts, the same-origin
+  files and the three cloaking profiles.
 
 ## Client copy rules
 
@@ -231,7 +262,7 @@ report depends on, and they are hard rules, not preferences.
 
 The report container is wider than the design system's 1440px marketing width
 (`max-width: 1600px`, 48px side padding at desktop). That is deliberate: a
-133-row audit is a document, not a landing page, and the narrower container left
+134-row audit is a document, not a landing page, and the narrower container left
 a third of a wide screen empty.
 
 ## Bot policy guidance (for AI4 and the action plan)

@@ -5,6 +5,12 @@ venv/
 .env
 .DS_Store
 
+# This computer's certificate bundle, written by scripts/setup_kit.py.
+.certs/
+
+# Packages built by scripts/make_package.py.
+dist/
+
 # Audit output is client data and is generated at runtime, never committed.
 out/*
 !out/.gitkeep

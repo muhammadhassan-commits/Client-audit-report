@@ -71,6 +71,44 @@ CHALLENGE_MARKERS = [
     "verify you are human", "ddos protection",
 ]
 
+# Bot protection increasingly fingerprints the TLS handshake rather than the
+# user agent, and Python's handshake does not look like a browser's. A site can
+# therefore serve a browser normally and challenge this kit on the same request
+# from the same address, which produces an audit full of 403s that say nothing
+# about the site. curl_cffi replays a real Chrome handshake, so it is used as a
+# fallback the first time a host challenges us, and for that host from then on.
+#
+# Install with: python -m pip install curl_cffi
+try:
+    from curl_cffi import requests as _curl_requests
+except ImportError:
+    _curl_requests = None
+
+IMPERSONATE = os.environ.get("AUDIT_IMPERSONATE") or "chrome"
+# Endpoint security that intercepts TLS replaces the certificate chain, and
+# curl_cffi carries its own CA store rather than the system one, so it rejects
+# what the OS trusts. Verification is on by default and can be turned off for
+# such a machine. Any audit run with it off must report the TLS checks as Not
+# tested, because the chain was not validated.
+CURL_VERIFY = (os.environ.get("AUDIT_TLS_VERIFY") or "1").lower() not in ("0", "false", "no")
+# A CA bundle that includes the interception root keeps verification on: the
+# same file requests reads from REQUESTS_CA_BUNDLE is handed to curl_cffi.
+_CA_BUNDLE = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
+if CURL_VERIFY and _CA_BUNDLE and os.path.exists(_CA_BUNDLE):
+    CURL_VERIFY = _CA_BUNDLE
+
+
+def _looks_challenged(status, headers) -> bool:
+    """True when a reply looks like bot protection rather than the real site."""
+    h = {k.lower(): v for k, v in (headers or {}).items()}
+    if h.get("cf-mitigated"):
+        return True
+    return status in (403, 429, 503) and (
+        "cloudflare" in str(h.get("server", "")).lower()
+        or "akamai" in str(h.get("server", "")).lower()
+        or bool(h.get("x-datadome") or h.get("x-iinfo"))
+    )
+
 
 def normalize_domain(raw: str) -> str:
     raw = raw.strip()
@@ -111,6 +149,10 @@ class Fetcher:
         })
         self.min_gap = request_gap(rps)
         self._last = 0.0
+        # Hosts that challenged the Python handshake. Once a host is in here it
+        # is fetched with the browser handshake, so the retry happens once and
+        # not on every request, which matters when the gap is seconds long.
+        self._impersonate = set()
 
     def _wait(self):
         gap = time.monotonic() - self._last
@@ -118,8 +160,48 @@ class Fetcher:
             time.sleep(self.min_gap - gap)
         self._last = time.monotonic()
 
+    def _curl_get(self, url, ua, allow_redirects, headers, max_bytes, method):
+        """Fetch with a real Chrome TLS handshake, in the same record shape."""
+        h = dict(self.s.headers)
+        h.update(headers or {})
+        if ua:
+            h["User-Agent"] = ua
+        rec = {"url": url, "ua": h.get("User-Agent"), "method": method,
+               "transport": "curl_cffi:" + IMPERSONATE}
+        t0 = time.monotonic()
+        try:
+            r = _curl_requests.request(
+                method, url, headers=h, timeout=DEFAULT_TIMEOUT,
+                allow_redirects=allow_redirects, impersonate=IMPERSONATE,
+                verify=CURL_VERIFY)
+            body = r.content if method != "HEAD" else b""
+            if len(body) > max_bytes:
+                body = body[:max_bytes]
+                rec["truncated"] = True
+            ms = int((time.monotonic() - t0) * 1000)
+            rec.update({
+                "status": r.status_code,
+                "final_url": str(r.url),
+                "elapsed_ms": ms,
+                "ttfb_ms": ms,
+                "headers": {k.lower(): v for k, v in r.headers.items()},
+                "history": [{"status": x.status_code, "url": str(x.url),
+                             "location": x.headers.get("Location")}
+                            for x in getattr(r, "history", []) or []],
+                "bytes": len(body),
+            })
+            rec["_body"] = body
+        except Exception as e:  # noqa: BLE001
+            rec.update({"status": None, "error": f"{type(e).__name__}: {e}",
+                        "elapsed_ms": int((time.monotonic() - t0) * 1000)})
+            rec["_body"] = b""
+        return rec
+
     def get(self, url, ua=None, allow_redirects=True, headers=None, max_bytes=15_000_000, method="GET"):
         self._wait()
+        host = (urlparse(url).hostname or "").lower()
+        if _curl_requests is not None and host in self._impersonate:
+            return self._curl_get(url, ua, allow_redirects, headers, max_bytes, method)
         h = dict(headers or {})
         if ua:
             h["User-Agent"] = ua
@@ -150,6 +232,20 @@ class Fetcher:
             rec.update({"status": None, "error": f"{type(e).__name__}: {e}",
                         "elapsed_ms": int((time.monotonic() - t0) * 1000)})
             rec["_body"] = b""
+
+        # A challenge here is about our handshake, not about the site. Retry the
+        # same request with a browser handshake and keep using it for this host.
+        # An SSL failure gets the same retry: on a machine whose endpoint
+        # security rewrites certificates, the Python chain check fails against a
+        # site that is in fact fine, and curl_cffi reaches it.
+        needs_retry = (_looks_challenged(rec.get("status"), rec.get("headers"))
+                       or "SSLError" in str(rec.get("error") or ""))
+        if _curl_requests is not None and needs_retry:
+            retry = self._curl_get(url, ua, allow_redirects, headers, max_bytes, method)
+            if retry.get("status") and not _looks_challenged(retry["status"], retry.get("headers")):
+                self._impersonate.add(host)
+                retry["challenged_python_handshake"] = True
+                return retry
         return rec
 
 

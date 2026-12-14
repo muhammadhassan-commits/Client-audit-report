@@ -16,8 +16,8 @@ Follow `CLAUDE.md` in this folder exactly:
    - Do the manual checks the catalogue lists.
    - Use web search for entity profiles if available.
    - Never exceed 2 requests per second.
-4. **Write findings:** write `out/<domain>/findings.json` covering every check ID in `framework/checks.md`, following `framework/findings-schema.md`. Every verdict is evidenced, and every passing check says "No change needed."
-5. **Build the report:** run `python3 scripts/build_report.py <domain>` and iterate until it builds with no errors or warnings.
+4. **Write findings:** read `framework/audit-lessons.md` first. Then write `out/<domain>/findings.json` covering every check ID in `framework/checks.md`, following `framework/findings-schema.md`. Every verdict is evidenced, and every passing check says "No change needed."
+5. **Build the report:** run `python3 scripts/build_report.py <domain>` and iterate until it builds with no errors or warnings. Then run the two-judge quality review in `framework/audit-lessons.md`, apply the rulings and rebuild, unless I said to skip it.
 6. **Build the deck:** run `python3 scripts/07_build_deck.py <domain>`. It reads the same findings.json and places the screenshots 06_render.py captured in `data/shots/`.
 7. **Reply** with:
    - the report path and the deck path

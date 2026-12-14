@@ -12,6 +12,7 @@ import math
 import random
 import re
 import sys
+from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -22,6 +23,33 @@ from common import (Fetcher, detect_challenge, load_json, log, normalize_domain,
 
 GENERIC_ANCHORS = {"click here", "here", "read more", "learn more", "more", "this", "link", "go"}
 DEPRECATED = ["font", "center", "marquee", "blink", "big", "strike", "tt", "frameset", "frame"]
+
+# Characters Python's str.splitlines() treats as a line break but JSON Lines does
+# not. A page's own meta description can contain one, and when it reaches the file
+# unescaped the record is split and silently lost by any reader that uses
+# splitlines(). Escaping them here keeps the file valid for every reader.
+_JSONL_BREAKS = {" ": "\\u2028", " ": "\\u2029", "\u0085": "\\u0085",
+                 "\u000b": "\\u000b", "\u000c": "\\u000c", "\u001c": "\\u001c",
+                 "\u001d": "\\u001d", "\u001e": "\\u001e"}
+
+
+def _median(values):
+    """Middle value of a list, or None when there is nothing to measure."""
+    vals = sorted(v for v in values if v is not None)
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    if len(vals) % 2:
+        return vals[mid]
+    return (vals[mid - 1] + vals[mid]) / 2
+
+
+def jsonl_line(row):
+    """One JSON Lines record, with every splitlines-only break escaped."""
+    s = json.dumps(row, ensure_ascii=False, default=str)
+    for ch, esc in _JSONL_BREAKS.items():
+        s = s.replace(ch, esc)
+    return s + "\n"
 
 
 def parse_sitemaps(f, start, origin_host, limit=100_000):
@@ -247,7 +275,7 @@ def url_issues(u):
             "params": bool(p.query), "double_slash": "//" in path, "non_ascii": any(ord(c) > 127 for c in u)}
 
 
-def main(domain, max_pages, link_check):
+def main(domain, max_pages, link_check, urls_file=None):
     pre = load_json(domain, "preflight.json")
     if not pre:
         sys.exit("run 01_preflight.py first")
@@ -269,17 +297,34 @@ def main(domain, max_pages, link_check):
             continue
         seg = urlparse(u).path.strip("/").split("/")[0] or "(root)"
         groups[seg].append(u)
-    sample = list(dict.fromkeys(pre["key_urls"].values()))
-    per = max(2, math.ceil((max_pages - len(sample)) / max(1, len(groups))))
-    rnd = random.Random(42)
-    for seg, lst in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-        lst2 = sorted(lst, key=lambda x: max((y["lastmod"] or "" for y in urls[x]), default=""), reverse=True)
-        pick = lst2[: per // 2] + rnd.sample(lst2[per // 2:], min(len(lst2[per // 2:]), per - per // 2))
-        sample.extend(pick)
-        if len(sample) >= max_pages:
-            break
-    sample = list(dict.fromkeys(sample))[:max_pages]
-    log(f"crawling {len(sample)} URLs across {len(groups)} sitemap sections")
+
+    # A hand-picked list wins. On a big site the spread below cannot tell a
+    # donation page from a 2013 news post or a taxonomy archive, and the kit
+    # requires every slot to go to a page the business earns money or trust
+    # from, so the auditor writes the list and the file records the reasoning.
+    if urls_file:
+        picked = [ln.strip() for ln in Path(urls_file).read_text(encoding="utf-8").splitlines()]
+        sample = [u for u in picked if u and not u.startswith("#")]
+        off = [u for u in sample if urlparse(u).netloc != host]
+        if off:
+            sys.exit(f"{urls_file}: {len(off)} URL(s) are not on {host}, first: {off[0]}")
+        missing = [u for u in sample if u not in urls]
+        sample = list(dict.fromkeys(sample))[:max_pages]
+        log(f"crawling {len(sample)} hand-picked URLs from {Path(urls_file).name}")
+        if missing:
+            log(f"note: {len(missing)} are not in any sitemap, first: {missing[0]}")
+    else:
+        sample = list(dict.fromkeys(pre["key_urls"].values()))
+        per = max(2, math.ceil((max_pages - len(sample)) / max(1, len(groups))))
+        rnd = random.Random(42)
+        for seg, lst in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+            lst2 = sorted(lst, key=lambda x: max((y["lastmod"] or "" for y in urls[x]), default=""), reverse=True)
+            pick = lst2[: per // 2] + rnd.sample(lst2[per // 2:], min(len(lst2[per // 2:]), per - per // 2))
+            sample.extend(pick)
+            if len(sample) >= max_pages:
+                break
+        sample = list(dict.fromkeys(sample))[:max_pages]
+        log(f"crawling {len(sample)} URLs across {len(groups)} sitemap sections")
 
     pages, all_int, all_ext = [], collections.Counter(), collections.Counter()
     jl = (out_dir(domain) / "crawl.jsonl").open("w", encoding="utf-8")
@@ -300,7 +345,7 @@ def main(domain, max_pages, link_check):
             if row.get("canonical"):
                 row["canonical_is_self"] = row["canonical"].rstrip("/") == (r.get("final_url") or "").rstrip("/")
         pages.append(row)
-        jl.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+        jl.write(jsonl_line(row))
         if i % 25 == 0:
             log(f"  {i}/{len(sample)}")
     jl.close()
@@ -334,7 +379,10 @@ def main(domain, max_pages, link_check):
         "challenged": [p["url"] for p in pages if p["challenge"]][:20],
         "redirected_sitemap_urls": [p["url"] for p in pages if p["hops"] and p["in_sitemap"]][:20],
         "non200_sitemap_urls": [(p["url"], p["status"]) for p in pages if p["in_sitemap"] and p["status"] != 200][:20],
-        "ttfb_ms_median": sorted([p["ttfb_ms"] for p in pages if p.get("ttfb_ms")])[len(pages) // 2] if pages else None,
+        # Index the list we actually sorted. Pages that failed or were served
+        # from cache carry no ttfb_ms, so the filtered list is shorter than
+        # pages and the unfiltered length can run off the end of it.
+        "ttfb_ms_median": _median([p["ttfb_ms"] for p in pages if p.get("ttfb_ms")]),
         "checks": {
             "noindex_pages": {"n": cnt(lambda p: "noindex" in ((p.get("meta_robots") or "") + (p.get("x_robots_tag") or "")).lower()), "examples": ex(lambda p: "noindex" in ((p.get("meta_robots") or "") + (p.get("x_robots_tag") or "")).lower())},
             "missing_canonical": {"n": cnt(lambda p: p["canonical_count"] == 0), "examples": ex(lambda p: p["canonical_count"] == 0)},
@@ -402,5 +450,8 @@ if __name__ == "__main__":
     ap.add_argument("domain")
     ap.add_argument("--max-pages", type=int, default=150)
     ap.add_argument("--link-check", type=int, default=300)
+    ap.add_argument("--urls-file",
+                    help="a file of URLs to crawl, one per line, # for comments. "
+                         "Overrides the automatic template spread.")
     a = ap.parse_args()
-    main(normalize_domain(a.domain), a.max_pages, a.link_check)
+    main(normalize_domain(a.domain), a.max_pages, a.link_check, a.urls_file)
