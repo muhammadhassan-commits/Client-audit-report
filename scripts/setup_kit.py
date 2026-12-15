@@ -18,6 +18,7 @@ import importlib
 import os
 import platform
 import shutil
+import site
 import ssl
 import subprocess
 import sys
@@ -57,7 +58,24 @@ def step(title):
 
 def pip_install(*args):
     cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", *args]
-    return subprocess.run(cmd, cwd=KIT).returncode == 0
+    ok = subprocess.run(cmd, cwd=KIT).returncode == 0
+    refresh_import_path()
+    return ok
+
+
+def refresh_import_path():
+    """Let this run import what pip just installed.
+
+    pip falls back to the user folder (--user) when it cannot write to Python's
+    own folder. Python adds that folder to the import path only if it existed
+    when Python started, so on a first install the later steps could not import
+    requests or playwright until setup was run again.
+    """
+    if site.ENABLE_USER_SITE:
+        user_site = site.getusersitepackages()
+        if os.path.isdir(user_site) and user_site not in sys.path:
+            site.addsitedir(user_site)
+    importlib.invalidate_caches()
 
 
 def externally_managed():
@@ -135,6 +153,25 @@ def build_cert_bundle():
     return True
 
 
+def node_download_env():
+    """Environment for Playwright's Chromium download, which runs in Node.
+
+    Node trusts only its own root certificates, not this computer's. Antivirus
+    that inspects HTTPS (Kaspersky and similar) re-signs the download with its
+    own root, so the download fails with "self-signed certificate in
+    certificate chain" even where Python's checks pass. Giving Node this
+    computer's roots as extra certificates fixes that and keeps verification on.
+    """
+    env = dict(os.environ)
+    if not env.get("NODE_EXTRA_CA_CERTS"):
+        try:
+            if build_cert_bundle():
+                env["NODE_EXTRA_CA_CERTS"] = str(CERT_FILE)
+        except Exception as e:  # noqa: BLE001 - the plain download may still work
+            say("Could not save this computer's certificates for the download: " + str(e)[:200])
+    return env
+
+
 def same_python(path):
     return os.path.normcase(os.path.realpath(path)) == os.path.normcase(os.path.realpath(sys.executable))
 
@@ -191,7 +228,7 @@ def main():
         if ok:
             say("Downloading Chromium. This is a large download and takes a few minutes.")
             ok = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
-                                cwd=KIT).returncode == 0
+                                cwd=KIT, env=node_download_env()).returncode == 0
         if ok:
             try:
                 from playwright.sync_api import sync_playwright
